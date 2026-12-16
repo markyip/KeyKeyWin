@@ -2476,10 +2476,12 @@ impl EngineSession {
         self.finalize_commit(rt, &text);
     }
 
-    /// Keys while literal English overflow text is composing. Letters and digits extend it, Space
-    /// commits it with a trailing space, Enter commits it, Esc discards it, and Backspace edits it
-    /// (dropping back to the Chinese reading + candidates once it is short enough again). Any other
-    /// key commits the text and returns `None` so the key is then processed normally in Chinese mode.
+    /// Keys while literal English overflow text is composing. Letters, digits and the word-internal
+    /// `'` / `-` extend it; other ASCII punctuation is appended half-width and commits it (so
+    /// `abc,` gives `abc,` rather than `abc，`). Space commits it with a trailing space, Enter
+    /// commits it, Esc discards it, and Backspace edits it (dropping back to the Chinese reading +
+    /// candidates once it is short enough again). Any other key commits the text and returns `None`
+    /// so the key is then processed normally in Chinese mode.
     fn handle_english_overflow_key(
         &mut self,
         rt: &mut EngineRuntime,
@@ -2535,6 +2537,14 @@ impl EngineSession {
                 self.state_changed = true;
                 return Some(true);
             }
+            if ch == '\'' || ch == '-' {
+                self.english_overflow.push(ch);
+                self.state_changed = true;
+                return Some(true);
+            }
+            self.english_overflow.push(ch);
+            self.commit_english_overflow(rt);
+            return Some(true);
         }
         self.commit_english_overflow(rt);
         None
@@ -8718,10 +8728,15 @@ go 哥
         let st = sess.handle_ov_key(&mut rt, b'c' as u32, MOD_SHIFT, "");
         assert_eq!(st.composing_text, "abC");
 
-        // Punctuation commits the English text first, then is handled as usual.
+        // `'` and `-` stay inside the English word; other punctuation is half-width and commits.
+        let st = type_keys(&mut sess, &mut rt, b"'s-x");
+        assert_eq!(st.composing_text, "abC's-x");
         let st = sess.handle_ov_key(&mut rt, b',' as u32, 0, "");
-        assert!(st.committed_text.starts_with("abC"), "got {:?}", st.committed_text);
+        assert_eq!(st.committed_text, "abC's-x,");
         assert!(!sess.is_composing());
+        // Back in Chinese mode, the same key gives the usual Chinese punctuation.
+        let st = sess.handle_ov_key(&mut rt, b',' as u32, 0, "");
+        assert_ne!(st.committed_text, ",");
 
         drop(sess);
         drop(rt);
