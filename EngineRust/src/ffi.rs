@@ -101,6 +101,8 @@ fn encode_appearance(a: &AppearanceSettings) -> Vec<u8> {
     push_str(&mut b, &a.background_color);
     push_str(&mut b, &a.text_color);
     push_i32(&mut b, a.last_symbol_table_page);
+    // Appended last so older readers that stop early stay compatible.
+    push_u8(&mut b, a.floating_bar_auto_hide as u8);
     b
 }
 

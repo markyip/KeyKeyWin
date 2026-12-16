@@ -192,6 +192,7 @@ void FloatingBarWindow::setCallbacks(FloatingBarCallbacks callbacks) {
 void FloatingBarWindow::setInPopupMenu(bool inMenu) {
     m_inPopupMenu = inMenu;
     applyOpacity();
+    restartAutoHideTimer();
 }
 
 void FloatingBarWindow::applyOpacity() {
@@ -199,12 +200,16 @@ void FloatingBarWindow::applyOpacity() {
         return;
     }
     LONG_PTR ex = GetWindowLongPtrW(m_hwnd, GWL_EXSTYLE);
-    if (m_state.transparentStatusBar) {
+    if (m_state.transparentStatusBar || m_fadeStep > 0) {
         if ((ex & WS_EX_LAYERED) == 0) {
             SetWindowLongPtrW(m_hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);
         }
         bool fullOpaque = m_trackingMouseLeave || m_dragging || m_inPopupMenu || (m_hoverPart != FloatingBarPart::None);
-        SetLayeredWindowAttributes(m_hwnd, 0, fullOpaque ? 255 : 135, LWA_ALPHA);
+        int alpha = (!m_state.transparentStatusBar || fullOpaque) ? 255 : 135;
+        if (m_fadeStep > 0) {
+            alpha = alpha * (kFadeSteps - (std::min)(m_fadeStep, kFadeSteps)) / kFadeSteps;
+        }
+        SetLayeredWindowAttributes(m_hwnd, 0, static_cast<BYTE>(alpha), LWA_ALPHA);
     } else if ((ex & WS_EX_LAYERED) != 0) {
         SetLayeredWindowAttributes(m_hwnd, 0, 255, LWA_ALPHA);
         SetWindowLongPtrW(m_hwnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
@@ -222,9 +227,111 @@ void FloatingBarWindow::stopTimers() {
     if (m_hwnd && IsWindow(m_hwnd)) {
         KillTimer(m_hwnd, kTimerForegroundWatch);
         KillTimer(m_hwnd, kTimerDeferredShow);
+        KillTimer(m_hwnd, kTimerAutoHideIdle);
+        KillTimer(m_hwnd, kTimerFadeStep);
+        KillTimer(m_hwnd, kTimerRevealWatch);
     }
     m_deferredShowPending = false;
     m_deferredShowElapsedTicks = 0;
+    m_fadedOut = false;
+    m_fadeStep = 0;
+}
+
+bool FloatingBarWindow::isUserInteracting() const {
+    return m_trackingMouseLeave || m_mouseDown || m_dragging || m_inPopupMenu ||
+           m_hoverPart != FloatingBarPart::None;
+}
+
+// (Re)starts the idle countdown. While the user is hovering, dragging or in a menu the countdown
+// is paused and any running fade is cancelled; it restarts on mouse leave / menu close.
+void FloatingBarWindow::restartAutoHideTimer() {
+    if (!m_hwnd || !IsWindow(m_hwnd)) {
+        return;
+    }
+    KillTimer(m_hwnd, kTimerAutoHideIdle);
+    if (m_fadeStep > 0) {
+        cancelFade();
+    }
+    if (!m_state.autoHide || !isVisible() || isUserInteracting()) {
+        return;
+    }
+    SetTimer(m_hwnd, kTimerAutoHideIdle, kAutoHideIdleMs, nullptr);
+}
+
+void FloatingBarWindow::cancelFade() {
+    if (m_hwnd && IsWindow(m_hwnd)) {
+        KillTimer(m_hwnd, kTimerFadeStep);
+    }
+    m_fadeStep = 0;
+    applyOpacity();
+}
+
+void FloatingBarWindow::advanceFade() {
+    if (!m_state.autoHide || !isVisible() || isUserInteracting()) {
+        cancelFade();
+        return;
+    }
+    ++m_fadeStep;
+    if (m_fadeStep >= kFadeSteps) {
+        finishFadeOut();
+        return;
+    }
+    applyOpacity();
+}
+
+void FloatingBarWindow::finishFadeOut() {
+    if (!m_hwnd || !IsWindow(m_hwnd)) {
+        return;
+    }
+    KillTimer(m_hwnd, kTimerFadeStep);
+    KillTimer(m_hwnd, kTimerAutoHideIdle);
+    KillTimer(m_hwnd, kTimerForegroundWatch);
+    GetWindowRect(m_hwnd, &m_fadedRect);
+    // Really hide (not just alpha 0) so the invisible bar never swallows clicks meant for the app below.
+    ShowWindow(m_hwnd, SW_HIDE);
+    m_fadeStep = 0;
+    applyOpacity();
+    m_fadedOut = true;
+    SetTimer(m_hwnd, kTimerRevealWatch, kRevealPollMs, nullptr);
+}
+
+void FloatingBarWindow::revealFromFade() {
+    if (m_hwnd && IsWindow(m_hwnd)) {
+        KillTimer(m_hwnd, kTimerRevealWatch);
+    }
+    m_fadedOut = false;
+    show(m_state, m_savedPosX, m_savedPosY);
+}
+
+void FloatingBarWindow::handleRevealPoll(POINT cursorScreen) {
+    if (!m_fadedOut) {
+        return;
+    }
+    if (!isCurrentProcessForegroundEffective()) {
+        // Same as the visible bar losing foreground: stand down until the app is focused again.
+        hide();
+        return;
+    }
+    if (PtInRect(&m_fadedRect, cursorScreen)) {
+        revealFromFade();
+    }
+}
+
+void FloatingBarWindow::forceAutoHideNowForTest() {
+    if (!m_state.autoHide || !isVisible() || isUserInteracting()) {
+        return;
+    }
+    KillTimer(m_hwnd, kTimerAutoHideIdle);
+    while (isVisible() && !m_fadedOut) {
+        advanceFade();
+        if (m_fadeStep == 0 && !m_fadedOut) {
+            break;
+        }
+    }
+}
+
+void FloatingBarWindow::simulateRevealPollForTest(POINT cursorScreen) {
+    handleRevealPoll(cursorScreen);
 }
 
 void FloatingBarWindow::ensureD2DResources() {
@@ -446,8 +553,12 @@ void FloatingBarWindow::show(const FloatingBarState& state, int savedPosX, int s
         return;
     }
     KillTimer(m_hwnd, kTimerDeferredShow);
+    KillTimer(m_hwnd, kTimerRevealWatch);
+    KillTimer(m_hwnd, kTimerFadeStep);
     m_deferredShowPending = false;
     m_deferredShowElapsedTicks = 0;
+    m_fadedOut = false;
+    m_fadeStep = 0;
 
     const bool hasSaved = !(savedPosX == -1 && savedPosY == -1);
     const bool savedChanged = (savedPosX != m_savedPosX || savedPosY != m_savedPosY);
@@ -499,6 +610,7 @@ void FloatingBarWindow::show(const FloatingBarState& state, int savedPosX, int s
     applyOpacity();
     SetTimer(m_hwnd, kTimerForegroundWatch, 250, nullptr);
     InvalidateRect(m_hwnd, nullptr, FALSE);
+    restartAutoHideTimer();
 }
 
 void FloatingBarWindow::scheduleShowWhenForeground(const FloatingBarState& state, int savedPosX, int savedPosY) {
@@ -533,6 +645,12 @@ void FloatingBarWindow::updateState(const FloatingBarState& state, int savedPosX
                                (m_state.isSimplified != state.isSimplified) ||
                                (m_state.hideChiEngButton != state.hideChiEngButton) ||
                                posChanged;
+    // A real mode / input-method change (not a mere repaint while typing) brings an auto-hidden bar back.
+    const bool modeChanged = (m_state.imDisplayName != state.imDisplayName) ||
+                             (m_state.isAlphanumeric != state.isAlphanumeric) ||
+                             (m_state.isFullWidth != state.isFullWidth) ||
+                             (m_state.isSimplified != state.isSimplified);
+    const bool autoHideChanged = (m_state.autoHide != state.autoHide);
     m_state = state;
     m_savedPosX = savedPosX;
     m_savedPosY = savedPosY;
@@ -540,8 +658,17 @@ void FloatingBarWindow::updateState(const FloatingBarState& state, int savedPosX
         m_hasUserMovedPos = false;
     }
 
+    if (m_fadedOut) {
+        if (modeChanged || !m_state.autoHide) {
+            revealFromFade();
+        }
+        return;
+    }
     if (!isVisible()) {
         return;
+    }
+    if (modeChanged || autoHideChanged) {
+        restartAutoHideTimer();
     }
     if (sizeMayChange) {
         RECT oldRc = {};
@@ -985,6 +1112,27 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 return 0;
             }
+            if (wp == kTimerAutoHideIdle) {
+                KillTimer(m_hwnd, kTimerAutoHideIdle);
+                if (m_state.autoHide && isVisible() && !isUserInteracting()) {
+                    m_fadeStep = 0;
+                    advanceFade();
+                    if (m_fadeStep > 0) {
+                        SetTimer(m_hwnd, kTimerFadeStep, kFadeStepMs, nullptr);
+                    }
+                }
+                return 0;
+            }
+            if (wp == kTimerFadeStep) {
+                advanceFade();
+                return 0;
+            }
+            if (wp == kTimerRevealWatch) {
+                POINT pt = {};
+                GetCursorPos(&pt);
+                handleRevealPoll(pt);
+                return 0;
+            }
             if (wp == kTimerDeferredShow) {
                 if (!m_deferredShowPending) {
                     KillTimer(m_hwnd, kTimerDeferredShow);
@@ -1078,6 +1226,7 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 if (TrackMouseEvent(&tme)) {
                     m_trackingMouseLeave = true;
                     applyOpacity();
+                    restartAutoHideTimer();
                 }
             }
             if (m_mouseDown && (m_pressedPart == FloatingBarPart::Grip || m_pressedPart == FloatingBarPart::None)) {
@@ -1124,6 +1273,7 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 InvalidateRect(m_hwnd, nullptr, FALSE);
             }
             applyOpacity();
+            restartAutoHideTimer();
             return 0;
 
         case WM_LBUTTONDOWN: {

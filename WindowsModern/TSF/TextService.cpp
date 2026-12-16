@@ -3525,6 +3525,7 @@ FloatingBarState KeyKeyTextService::buildFloatingBarState() const {
         auto app = m_runtime->appearanceSettings();
         st.transparentStatusBar = app.transparentStatusBar;
         st.miniMode = app.floatingBarMiniMode;
+        st.autoHide = app.floatingBarAutoHide;
         st.themeMode = app.themeMode;
         st.uiLanguage = app.uiLanguage;
     }
@@ -3549,6 +3550,11 @@ void KeyKeyTextService::syncFloatingBar(bool allowShow, bool deferredForWinSpace
     }
     auto app = m_runtime ? m_runtime->appearanceSettings() : KeyKeyAppearanceSettings{};
     FloatingBarState st = buildFloatingBarState();
+    if (m_floatingBarWindow.isFadedOut()) {
+        // Auto-hidden: stay hidden while typing; updateState() reveals it on a mode/IM change.
+        m_floatingBarWindow.updateState(st, app.floatingBarPosX, app.floatingBarPosY);
+        return;
+    }
     if (m_floatingBarWindow.isVisible()) {
         m_floatingBarWindow.updateState(st, app.floatingBarPosX, app.floatingBarPosY);
     } else if (wasVisible) {

@@ -72,6 +72,7 @@ struct KeyKeyAppearanceSettings {
     bool playSoundOnTypingError = true;
     bool showFloatingBar = true;
     bool floatingBarMiniMode = false;
+    bool floatingBarAutoHide = false;
     int floatingBarPosX = -1;
     int floatingBarPosY = -1;
     bool transparentStatusBar = false;

@@ -4372,6 +4372,52 @@ int main(int argc, char* argv[]) {
             fbSibling.destroy();
             fb.destroy();
 
+            // FloatingBarAutoHide: fade out when idle, stay hidden on unrelated updates, reveal on a
+            // mode change or when the cursor returns to the bar's spot, and stand down off-foreground.
+            {
+                FloatingBarWindow fbAuto;
+                Expect(fbAuto.ensureCreated(GetModuleHandleW(nullptr)), "Section 15g: Auto-hide FloatingBarWindow created");
+                fbAuto.setForegroundOverrideForTest(1);
+                FloatingBarState ah = sibSt;
+                fbAuto.show(ah, 200, 200);
+                fbAuto.forceAutoHideNowForTest();
+                Expect(fbAuto.isVisible() && !fbAuto.isFadedOut(),
+                       "Section 15g: Auto-hide off by default keeps the floating bar visible");
+
+                ah.autoHide = true;
+                fbAuto.updateState(ah, 200, 200);
+                RECT shown = {};
+                GetWindowRect(fbAuto.hwnd(), &shown);
+                fbAuto.forceAutoHideNowForTest();
+                Expect(!fbAuto.isVisible() && fbAuto.isFadedOut(),
+                       "Section 15g: Auto-hide fades the idle floating bar out and really hides it");
+
+                fbAuto.updateState(ah, 200, 200);
+                Expect(!fbAuto.isVisible() && fbAuto.isFadedOut(),
+                       "Section 15g: Unchanged state updates (typing) keep the auto-hidden bar hidden");
+
+                FloatingBarState ahEng = ah;
+                ahEng.isAlphanumeric = true;
+                fbAuto.updateState(ahEng, 200, 200);
+                Expect(fbAuto.isVisible() && !fbAuto.isFadedOut(),
+                       "Section 15g: A Chinese/English switch reveals the auto-hidden bar");
+
+                fbAuto.forceAutoHideNowForTest();
+                fbAuto.simulateRevealPollForTest(POINT{shown.left - 50, shown.top - 50});
+                Expect(!fbAuto.isVisible() && fbAuto.isFadedOut(),
+                       "Section 15g: Cursor away from the bar's spot keeps it hidden");
+                fbAuto.simulateRevealPollForTest(POINT{(shown.left + shown.right) / 2, (shown.top + shown.bottom) / 2});
+                Expect(fbAuto.isVisible() && !fbAuto.isFadedOut(),
+                       "Section 15g: Hovering the bar's spot reveals the auto-hidden bar");
+
+                fbAuto.forceAutoHideNowForTest();
+                fbAuto.setForegroundOverrideForTest(0);
+                fbAuto.simulateRevealPollForTest(POINT{(shown.left + shown.right) / 2, (shown.top + shown.bottom) / 2});
+                Expect(!fbAuto.isVisible() && !fbAuto.isFadedOut(),
+                       "Section 15g: Losing foreground while auto-hidden stands the bar down fully");
+                fbAuto.destroy();
+            }
+
             // End-to-end TextService + FloatingBarWindow callback & tray toggle integration
             MockThreadMgr fbTm;
             auto* fbSvc = new KeyKeyTextService();

@@ -39,6 +39,7 @@ struct FloatingBarState {
     bool hideChiEngButton = false;
     bool transparentStatusBar = false;
     bool miniMode = false;
+    bool autoHide = false; // fade out after kAutoHideIdleMs without use (FloatingBarAutoHide)
     std::string themeMode = "Auto"; // "Auto", "Dark", "Light", "Classic"
     std::string uiLanguage = "zh_HK";
 };
@@ -78,6 +79,8 @@ public:
     void updateState(const FloatingBarState& state, int savedPosX, int savedPosY);
     void hide();
     bool isVisible() const;
+    // True while auto-hide has faded the bar out (window hidden, waiting for hover or a mode change).
+    bool isFadedOut() const { return m_fadedOut; }
 
     HWND hwnd() const { return m_hwnd; }
     bool getRenderTargetDpi(float& dpiX, float& dpiY) const;
@@ -96,6 +99,9 @@ public:
     void setForegroundOverrideForTest(int mode) { m_foregroundOverrideForTest = mode; }
     bool isDeferredShowPendingForTest() const { return m_deferredShowPending; }
     static constexpr UINT_PTR deferredShowTimerIdForTest() { return kTimerDeferredShow; }
+    // Runs the idle timeout and fade animation to completion synchronously (KeyKeyTsfTests).
+    void forceAutoHideNowForTest();
+    void simulateRevealPollForTest(POINT cursorScreen);
     void configureForRenderAudit(const FloatingBarState& state,
                                  UINT dpi,
                                  int& outWidthPx,
@@ -119,6 +125,13 @@ private:
 
     static constexpr UINT_PTR kTimerForegroundWatch = 1;
     static constexpr UINT_PTR kTimerDeferredShow = 2;
+    static constexpr UINT_PTR kTimerAutoHideIdle = 3;
+    static constexpr UINT_PTR kTimerFadeStep = 4;
+    static constexpr UINT_PTR kTimerRevealWatch = 5;
+    static constexpr UINT kAutoHideIdleMs = 3000;
+    static constexpr UINT kFadeStepMs = 20;
+    static constexpr int kFadeSteps = 12;        // ~240ms fade
+    static constexpr UINT kRevealPollMs = 200;   // hover-to-reveal poll while faded out
     // Two-phase foreground-return watch for Win+Space / taskbar IME flyout:
     //   Phase 1: 100ms x 50 ticks (5.0s) for snappy <100ms reveal after releasing Win+Space.
     //   Phase 2: 500ms x 110 ticks (55.0s, 60.0s total ceiling) for extended flyout dwell without indefinite polling.
@@ -140,6 +153,13 @@ private:
     void activatePart(FloatingBarPart part);
     void applyOpacity();
     void stopTimers();
+    bool isUserInteracting() const;
+    void restartAutoHideTimer();
+    void cancelFade();
+    void advanceFade();
+    void finishFadeOut();
+    void revealFromFade();
+    void handleRevealPoll(POINT cursorScreen);
 
     HWND m_hwnd = nullptr;
     FloatingBarState m_state;
@@ -165,6 +185,10 @@ private:
     bool m_forceRecreateTargetOnceForTest = false;
     POINT m_dragStartScreen = {};
     POINT m_dragWinStart = {};
+
+    bool m_fadedOut = false;
+    int m_fadeStep = 0; // 0 = not fading; 1..kFadeSteps while fading out
+    RECT m_fadedRect = {};
 
     int m_deferredShowElapsedTicks = 0;
     bool m_deferredShowPending = false;

@@ -70,6 +70,8 @@ pub struct AppearanceSettings {
     pub play_sound_on_typing_error: bool,
     pub show_floating_bar: bool,
     pub floating_bar_mini_mode: bool,
+    /// Opt-in (`FloatingBarAutoHide`): fade the floating bar out after a few idle seconds.
+    pub floating_bar_auto_hide: bool,
     pub floating_bar_pos_x: i32,
     pub floating_bar_pos_y: i32,
     pub transparent_status_bar: bool,
@@ -99,6 +101,7 @@ impl Default for AppearanceSettings {
             play_sound_on_typing_error: true,
             show_floating_bar: true,
             floating_bar_mini_mode: false,
+            floating_bar_auto_hide: false,
             floating_bar_pos_x: -1,
             floating_bar_pos_y: -1,
             transparent_status_bar: false,
@@ -1382,6 +1385,7 @@ impl EngineRuntime {
         } else {
             root.get_bool("ShouldUseMiniMode", false)
         };
+        app.floating_bar_auto_hide = root.get_bool("FloatingBarAutoHide", false);
         app.floating_bar_pos_x = root.get_i32("FloatingBarPosX", -1);
         app.floating_bar_pos_y = root.get_i32("FloatingBarPosY", -1);
         app.transparent_status_bar = root.get_bool("ShouldUseTransparentStatusBar", false);
@@ -7558,6 +7562,7 @@ aA 大小混合
         // Verify floating bar appearance defaults
         assert!(rt.appearance_settings().show_floating_bar);
         assert!(!rt.appearance_settings().floating_bar_mini_mode);
+        assert!(!rt.appearance_settings().floating_bar_auto_hide);
         assert_eq!(rt.appearance_settings().floating_bar_pos_x, -1);
         assert_eq!(rt.appearance_settings().floating_bar_pos_y, -1);
 

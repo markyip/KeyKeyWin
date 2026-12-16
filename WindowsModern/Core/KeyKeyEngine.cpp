@@ -1507,6 +1507,10 @@ void KeyKeyEngineRuntime::refreshAppearanceLocked() {
         if (r.readI32(lastSymPage)) {
             app.lastSymbolTablePage = (lastSymPage > 0) ? lastSymPage : 0;
         }
+        bool barAutoHide = false;
+        if (r.readBool(barAutoHide)) {
+            app.floatingBarAutoHide = barAutoHide;
+        }
         app.candidateFontSize = static_cast<int>(fontSize);
         if (!app.uiLanguage.empty()) {
             m_locale = app.uiLanguage;

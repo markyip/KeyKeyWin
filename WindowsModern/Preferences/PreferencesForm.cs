@@ -148,6 +148,7 @@ namespace KeyKeyPreferences
         private ComboBox _cmbCandTextColor;
         private CheckBox _chkShowFloatingBar;
         private CheckBox _chkTransparentBar;
+        private CheckBox _chkAutoHideBar;
         private CheckBox _chkFloatingInputBuffer;
         private CheckBox _chkKeyboardFollowCursor;
         private CheckBox _chkShowNotify;
@@ -2642,6 +2643,13 @@ namespace KeyKeyPreferences
             };
             AddRow(grid, null, _chkTransparentBar);
 
+            _chkAutoHideBar = new CheckBox
+            {
+                Text = T("閒置時自動隱藏浮動語言列（切換中／英或游標移上時顯示）", "闲置时自动隐藏浮动语言栏（切换中／英或鼠标移上时显示）", "Auto-hide floating bar when idle (shows on Chi/Eng switch or hover)."),
+                AutoSize = true
+            };
+            AddRow(grid, null, _chkAutoHideBar);
+
             _chkFloatingInputBuffer = new CheckBox
             {
                 Text = T("一律使用浮動組字視窗（不支援內嵌組字時會自動啟用）", "始终使用浮动组字窗口（不支持内嵌组字时会自动启用）", "Always use floating reading buffer (auto-fallback when unsupported)."),
@@ -5110,6 +5118,7 @@ namespace KeyKeyPreferences
                 : !_generalDoc.GetBool("ShouldUseSystemTray", false);
             _chkShowFloatingBar.Checked = defaultFloatBar;
             _chkTransparentBar.Checked = _generalDoc.GetBool("ShouldUseTransparentStatusBar", false);
+            _chkAutoHideBar.Checked = _generalDoc.GetBool("FloatingBarAutoHide", false);
             _chkFloatingInputBuffer.Checked = _generalDoc.GetBool("ShouldUseFloatingInputBuffer", false);
             _chkKeyboardFollowCursor.Checked = _generalDoc.GetBool("KeyboardFormShouldFollowCursor", true);
             _chkPlayErrorSound.Checked = _generalDoc.GetBool("ShouldPlaySoundOnTypingError", true);
@@ -5184,6 +5193,7 @@ namespace KeyKeyPreferences
             _generalDoc.SetString("CandidateWindowTextColor", SelectedComboKey(_cmbCandTextColor, ""));
             _generalDoc.SetBool("ShouldShowFloatingBar", _chkShowFloatingBar.Checked);
             _generalDoc.SetBool("ShouldUseTransparentStatusBar", _chkTransparentBar.Checked);
+            _generalDoc.SetBool("FloatingBarAutoHide", _chkAutoHideBar.Checked);
             _generalDoc.SetBool("ShouldUseFloatingInputBuffer", _chkFloatingInputBuffer.Checked);
             _generalDoc.SetBool("KeyboardFormShouldFollowCursor", _chkKeyboardFollowCursor.Checked);
             _generalDoc.SetBool("ShouldUseNotifyWindow", _chkShowNotify.Checked);
