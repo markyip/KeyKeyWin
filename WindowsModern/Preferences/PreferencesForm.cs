@@ -114,6 +114,7 @@ namespace KeyKeyPreferences
         private CheckBox _chkSimplexDynamicFreq;
         private CheckBox _chkSimplexSpaceFirst;
         private CheckBox _chkSimplexAutoCompose;
+        private CheckBox _chkSimplexEnglishOverflow;
         private CheckBox _chkSimplexClearOnError;
         private CheckBox _chkSimplexAllowNonBig5;
         private bool _loadingCjSimplex;
@@ -2191,6 +2192,14 @@ namespace KeyKeyPreferences
                 MirrorSimplexBoolOption("ComposeWhileTyping", _chkSimplexAutoCompose.Checked);
             };
             AddRow(simGrid, null, _chkSimplexAutoCompose);
+
+            _chkSimplexEnglishOverflow = new CheckBox { Text = T("不選字繼續打第三個字母時轉為英文（如 abc）", "不选字继续打第三个字母时转为英文（如 abc）", "Typing a 3rd letter without picking a candidate types English (e.g. abc)."), AutoSize = true };
+            _chkSimplexEnglishOverflow.CheckedChanged += (s, e) =>
+            {
+                if (_loadingCjSimplex) return;
+                MirrorSimplexBoolOption("ThirdKeyBecomesEnglish", _chkSimplexEnglishOverflow.Checked);
+            };
+            AddRow(simGrid, null, _chkSimplexEnglishOverflow);
 
             AddRow(simGrid, null, new Label
             {
@@ -4976,6 +4985,7 @@ namespace KeyKeyPreferences
                     _chkSimplexSpaceFirst.Checked = _simplexDoc.GetBool("UseSpaceAsFirstCandidateSelectionKey", false);
                     _chkSimplexAutoCompose.Checked = simAuto;
                     _chkSimplexClearOnError.Checked = simClear;
+                    _chkSimplexEnglishOverflow.Checked = _simplexDoc.GetBool("ThirdKeyBecomesEnglish", false);
                     string simEnc = _simplexDoc.GetString("UseCharactersSupportedByEncoding", string.Empty);
                     _chkSimplexAllowNonBig5.Checked = !string.Equals(simEnc, "BIG-5", StringComparison.OrdinalIgnoreCase);
                 }

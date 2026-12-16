@@ -246,6 +246,10 @@ struct GenericImConfig {
     send_first_with_space_one_page: bool,
     use_override_table: String,
     use_encoding: String,
+    /// Opt-in (`ThirdKeyBecomesEnglish`): once the radical buffer is full (2 keys in Quick), typing
+    /// another letter instead of picking a candidate turns the whole buffer into literal English
+    /// text (e.g. `a` `b` `c` -> `abc` rather than `明` + new `c` composition).
+    english_overflow: bool,
 }
 
 impl GenericImConfig {
@@ -265,6 +269,7 @@ impl GenericImConfig {
                 send_first_with_space_one_page: false,
                 use_override_table: String::new(),
                 use_encoding: String::new(),
+                english_overflow: false,
             }
         } else if lower == "generic-stroke5-cin" {
             // Hong Kong 5-Stroke (五筆畫): dual hspnz + wsadz keymaps, live prefix compose + frequency.
@@ -280,6 +285,7 @@ impl GenericImConfig {
                 send_first_with_space_one_page: false,
                 use_override_table: String::new(),
                 use_encoding: String::new(),
+                english_overflow: false,
             }
         } else if lower.contains("cj") && lower.ends_with("cin") {
             Self {
@@ -294,6 +300,7 @@ impl GenericImConfig {
                 send_first_with_space_one_page: true,
                 use_override_table: String::new(),
                 use_encoding: String::new(),
+                english_overflow: false,
             }
         } else if lower.contains("simplex") && lower.ends_with("cin") {
             Self {
@@ -308,6 +315,7 @@ impl GenericImConfig {
                 send_first_with_space_one_page: false,
                 use_override_table: String::new(),
                 use_encoding: String::new(),
+                english_overflow: false,
             }
         } else {
             // Custom Generic .cin tables (HK.cin, etc.): live auto-compose + dynamic usage-frequency by default.
@@ -323,6 +331,7 @@ impl GenericImConfig {
                 send_first_with_space_one_page: false,
                 use_override_table: String::new(),
                 use_encoding: String::new(),
+                english_overflow: false,
             }
         }
     }
@@ -976,6 +985,7 @@ impl EngineRuntime {
             if let Some(enc) = root.get_str("UseCharactersSupportedByEncoding") {
                 cfg.use_encoding = enc.trim().to_string();
             }
+            cfg.english_overflow = root.get_bool("ThirdKeyBecomesEnglish", cfg.english_overflow);
         }
         cfg
     }
@@ -1175,6 +1185,31 @@ impl EngineRuntime {
             cands.truncate(limit);
         }
         (cands, has_wc)
+    }
+
+    /// Moves AssociatedPhrase tails the user has picked before for `head` to the front, most used
+    /// (then most recent) first; unpicked tails keep their lexicon order after them.
+    fn order_associated_tails_by_usage(&self, head: &str, tails: Vec<String>) -> Vec<String> {
+        let Some(ordered) = self
+            .user_cache
+            .generic_orders
+            .get(&(ASSOC_FILTER_ID.to_string(), head.to_string()))
+        else {
+            return tails;
+        };
+        let mut out = Vec::with_capacity(tails.len());
+        let mut seen: HashSet<String> = HashSet::new();
+        for entry in ordered {
+            if tails.iter().any(|t| *t == entry.candidate) && seen.insert(entry.candidate.clone()) {
+                out.push(entry.candidate.clone());
+            }
+        }
+        for t in tails {
+            if seen.insert(t.clone()) {
+                out.push(t);
+            }
+        }
+        out
     }
 
     fn cin_localized_name_without_decode(&self, module_id: &str, locale: &str) -> Option<String> {
@@ -1840,6 +1875,10 @@ pub struct EngineSession {
     cantonese: SmartCantoneseComposer,
     bpmf: BopomofoReadingBuffer,
     generic_keys: Vec<char>,
+    /// Literal English text typed past the Quick radical limit (see `GenericImConfig::english_overflow`).
+    english_overflow: String,
+    /// Head character whose AssociatedPhrase tails are currently shown (for usage learning).
+    assoc_head: String,
     eval_mode: bool,
     eval_expr: String,
     one_key_mode: bool,
@@ -1870,6 +1909,8 @@ impl EngineSession {
             cantonese: SmartCantoneseComposer::default(),
             bpmf: BopomofoReadingBuffer::new(KeyboardLayout::Standard),
             generic_keys: Vec::new(),
+            english_overflow: String::new(),
+            assoc_head: String::new(),
             eval_mode: false,
             eval_expr: String::new(),
             one_key_mode: false,
@@ -1902,6 +1943,7 @@ impl EngineSession {
         self.cantonese.clear();
         self.bpmf.clear();
         self.generic_keys.clear();
+        self.english_overflow.clear();
         self.eval_mode = false;
         self.eval_expr.clear();
         self.one_key_mode = false;
@@ -1920,6 +1962,9 @@ impl EngineSession {
         }
         if self.one_key_mode {
             return String::new();
+        }
+        if !self.english_overflow.is_empty() {
+            return self.english_overflow.clone();
         }
         let raw = if !self.smart.is_empty() {
             self.smart.full_text()
@@ -1940,6 +1985,7 @@ impl EngineSession {
             || !self.cantonese.is_empty()
             || !self.bpmf.is_empty()
             || !self.generic_keys.is_empty()
+            || !self.english_overflow.is_empty()
             || self.eval_mode
             || self.one_key_mode
     }
@@ -2037,8 +2083,13 @@ impl EngineSession {
         {
             if let Some(last_ch) = raw_text.chars().last() {
                 if !last_ch.is_ascii() {
-                    let tails = rt.lexicon.find_associated_tails(&last_ch.to_string());
+                    let head = last_ch.to_string();
+                    let tails = rt.order_associated_tails_by_usage(
+                        &head,
+                        rt.lexicon.find_associated_tails(&head),
+                    );
                     if !tails.is_empty() {
+                        self.assoc_head = head;
                         self.candidates = CandidateState::Associated(tails);
                         // Honest Shift+1..9 badges (`!@#$%^&*(` rendered as `⇧1..⇧9` in CandidateWindow).
                         self.cand_sel_keys = "!@#$%^&*(".chars().collect();
@@ -2281,6 +2332,16 @@ impl EngineSession {
             }
             CandidateState::Associated(items) => {
                 if let Some(tail) = items.get(global_idx) {
+                    if !self.assoc_head.is_empty() && items.len() > 1 {
+                        let db_path = rt.user_phrase_db_path();
+                        user_db::record_generic_candidate_choice(
+                            &db_path,
+                            ASSOC_FILTER_ID,
+                            &self.assoc_head,
+                            tail,
+                            &mut rt.user_cache,
+                        );
+                    }
                     self.finalize_commit(rt, tail);
                     true
                 } else {
@@ -2331,6 +2392,11 @@ impl EngineSession {
         if self.one_key_mode {
             let handled = self.handle_one_key(rt, key_code, ov_modifiers);
             return self.snapshot(rt, handled);
+        }
+        if !self.english_overflow.is_empty() {
+            if let Some(handled) = self.handle_english_overflow_key(rt, key_code, ov_modifiers) {
+                return self.snapshot(rt, handled);
+            }
         }
         if ctrl && !alt && !shift && key_code == b'9' as u32 && !self.is_composing() {
             self.eval_mode = true;
@@ -2394,6 +2460,84 @@ impl EngineSession {
             _ => self.handle_generic_cin_key(rt, &active, key_code, ov_modifiers),
         };
         self.snapshot(rt, handled)
+    }
+
+    /// Moves the full radical buffer plus `ch` into the literal English overflow buffer.
+    fn start_english_overflow(&mut self, ch: char) {
+        self.english_overflow = self.generic_keys.iter().collect();
+        self.english_overflow.push(ch);
+        self.generic_keys.clear();
+        self.close_candidates();
+        self.state_changed = true;
+    }
+
+    fn commit_english_overflow(&mut self, rt: &EngineRuntime) {
+        let text = std::mem::take(&mut self.english_overflow);
+        self.finalize_commit(rt, &text);
+    }
+
+    /// Keys while literal English overflow text is composing. Letters and digits extend it, Space
+    /// commits it with a trailing space, Enter commits it, Esc discards it, and Backspace edits it
+    /// (dropping back to the Chinese reading + candidates once it is short enough again). Any other
+    /// key commits the text and returns `None` so the key is then processed normally in Chinese mode.
+    fn handle_english_overflow_key(
+        &mut self,
+        rt: &mut EngineRuntime,
+        key_code: u32,
+        ov_modifiers: u32,
+    ) -> Option<bool> {
+        let ctrl = (ov_modifiers & MOD_CTRL) != 0;
+        let alt = (ov_modifiers & (MOD_ALT | MOD_OPT)) != 0;
+        let shift = (ov_modifiers & MOD_SHIFT) != 0;
+        match key_code {
+            KEY_BACKSPACE if !ctrl && !alt => {
+                self.english_overflow.pop();
+                self.state_changed = true;
+                let module_id = self.active_im.clone();
+                let cfg = rt.generic_im_config(&module_id);
+                if self.english_overflow.chars().count() <= cfg.max_radical_length {
+                    if let Some(cin) = rt.lookup_cin_table(&module_id) {
+                        let all_radicals = self.english_overflow.chars().all(|c| {
+                            cin.is_valid_key(c, cfg.match_one_char, cfg.match_zero_or_more_char)
+                        });
+                        if all_radicals {
+                            self.generic_keys = self.english_overflow.chars().collect();
+                            self.english_overflow.clear();
+                            if !self.generic_keys.is_empty() {
+                                self.compose_generic(rt, &module_id, &cin, &cfg, false, false);
+                            }
+                        }
+                    }
+                }
+                return Some(true);
+            }
+            KEY_ESC => {
+                self.english_overflow.clear();
+                self.state_changed = true;
+                return Some(true);
+            }
+            KEY_RETURN => {
+                self.commit_english_overflow(rt);
+                return Some(true);
+            }
+            KEY_SPACE => {
+                self.english_overflow.push(' ');
+                self.commit_english_overflow(rt);
+                return Some(true);
+            }
+            _ => {}
+        }
+        if !ctrl && !alt && (33..=126).contains(&key_code) {
+            let ch = key_code as u8 as char;
+            if ch.is_ascii_alphanumeric() {
+                self.english_overflow
+                    .push(if shift { ch.to_ascii_uppercase() } else { ch });
+                self.state_changed = true;
+                return Some(true);
+            }
+        }
+        self.commit_english_overflow(rt);
+        None
     }
 
     fn handle_evaluator_key(&mut self, rt: &EngineRuntime, key_code: u32) -> bool {
@@ -3135,7 +3279,9 @@ impl EngineSession {
                     let is_live = *live_compose;
                     let send_first_one_page =
                         rt.generic_im_config(module_id).send_first_with_space_one_page;
-                    if (is_live && is_stroke5) || (is_live && single_item) {
+                    let overflow_single =
+                        single_item && rt.generic_im_config(module_id).english_overflow;
+                    if (is_live && is_stroke5) || (is_live && single_item) || overflow_single {
                         let global = self.cand_page * self.per_page() + self.cand_highlight;
                         Some(self.apply_candidate_index(rt, global))
                     } else if self.cand_sel_keys.first() == Some(&' ') {
@@ -3283,6 +3429,20 @@ impl EngineSession {
                     None
                 };
                 if let Some(ref cin) = generic_cin {
+                    if let CandidateState::Generic {
+                        live_compose: false,
+                        module_id,
+                        ..
+                    } = &self.candidates
+                    {
+                        let cfg = rt.generic_im_config(module_id);
+                        if cfg.english_overflow
+                            && raw_ch.is_ascii_alphabetic()
+                            && self.generic_keys.len() >= cfg.max_radical_length
+                        {
+                            return None;
+                        }
+                    }
                     if shift && raw_ch.is_ascii_alphabetic() && !cin.case_sensitive {
                         return None;
                     }
@@ -5353,6 +5513,16 @@ impl EngineSession {
         }
         let ch = key_code as u8 as char;
 
+        // `ThirdKeyBecomesEnglish`: a letter past the full radical buffer turns it into English.
+        if cfg.english_overflow
+            && ch.is_ascii_alphabetic()
+            && !self.generic_keys.is_empty()
+            && self.generic_keys.len() >= cfg.max_radical_length
+        {
+            self.start_english_overflow(if shift { ch.to_ascii_uppercase() } else { ch });
+            return true;
+        }
+
         // Shift + Alpha commits lowercase English directly in case-insensitive tables (`OVIMGeneric.cpp:382-415`).
         if shift && ch.is_ascii_alphabetic() && !cin.case_sensitive {
             self.generic_keys.clear();
@@ -5427,7 +5597,9 @@ impl EngineSession {
                     && self.generic_keys.len() >= cfg.max_radical_length
                     && !exclude_end_key)
             {
-                self.compose_generic(rt, module_id, &cin, &cfg, true, false);
+                // In English overflow mode keep the buffer open (no single-candidate auto-commit,
+                // no clear-on-error) so a further letter can still become English text.
+                self.compose_generic(rt, module_id, &cin, &cfg, !cfg.english_overflow, false);
                 return true;
             }
 
@@ -5535,6 +5707,12 @@ impl EngineSession {
                 snap.solid_highlight_ranges
                     .push((0, snap.cursor_index_utf16));
             }
+        } else if !self.english_overflow.is_empty() {
+            snap.composing_text = self.english_overflow.clone();
+            snap.cursor_index_utf16 = snap.composing_text.encode_utf16().count();
+            snap.reading_range_utf16 = (0, snap.cursor_index_utf16);
+            snap.solid_highlight_ranges
+                .push((0, snap.cursor_index_utf16));
         } else if !self.generic_keys.is_empty() {
             let cfg = rt.generic_im_config(&self.active_im);
             let combined = rt
@@ -8396,6 +8574,196 @@ go 哥
             fin2.handled && !fin2.candidate_visible && fin2.committed_text.starts_with(&expected_first),
             "Second Finalize must commit full 2-syllable SmartCantonese phrase cleanly"
         );
+
+        drop(sess);
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Builds a runtime with a tiny Quick 3 table (`ab` -> 明/朋, `ac` -> 錯 only, `dd` -> nothing)
+    /// and optional loader/module plist bodies. Returns the temp root for cleanup.
+    fn make_quick3_runtime(
+        tag: &str,
+        loader_extra: &str,
+        module_plist: Option<&str>,
+        assoc: BTreeMap<String, String>,
+    ) -> (PathBuf, EngineRuntime) {
+        let root = std::env::temp_dir().join(format!("kk_engine_{tag}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data_dir = root.join("data");
+        let user_dir = root.join("user");
+        fs::create_dir_all(data_dir.join("Databases")).unwrap();
+        fs::create_dir_all(&user_dir).unwrap();
+        let quick3 = CinTable::parse_str(
+            "Generic-simplex-cin",
+            "%gen_inp\n%ename Quick 3\n%cname 速成三代\n%selkey 123456789\n%keyname begin\na 日\nb 月\nc 金\nd 木\n%keyname end\n%chardef begin\na 日\nab 明\nab 朋\nac 錯\n%chardef end\n",
+        )
+        .unwrap();
+        let klm_bytes = crate::klm::build_klm_bytes(&crate::klm::KlmBuildInput {
+            version: "2.3.1-test".to_string(),
+            unigrams: BTreeMap::new(),
+            bigrams: Vec::new(),
+            bpmf_fwd: BTreeMap::new(),
+            bpmf_rev: BTreeMap::new(),
+            assoc,
+            tc2sc_stage0: BTreeMap::new(),
+            tc2sc_stage1: BTreeMap::new(),
+            system_cins: vec![quick3],
+            canned_messages_xml: String::new(),
+        })
+        .unwrap();
+        fs::write(data_dir.join("Databases").join("KeyKeyLexicon.klm"), &klm_bytes).unwrap();
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.plist"),
+            format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>PrimaryInputMethod</key><string>Generic-simplex-cin</string>{loader_extra}</dict></plist>"),
+        )
+        .unwrap();
+        if let Some(body) = module_plist {
+            fs::write(
+                user_dir.join("com.keykeywin.KeyKey.Generic-simplex-cin.plist"),
+                format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>{body}</dict></plist>"),
+            )
+            .unwrap();
+        }
+        let rt = EngineRuntime::initialize(data_dir, user_dir, "zh_HK".to_string()).unwrap();
+        (root, rt)
+    }
+
+    fn type_keys(sess: &mut EngineSession, rt: &mut EngineRuntime, keys: &[u8]) -> StepSnapshot {
+        let mut last = StepSnapshot::default();
+        for k in keys {
+            last = sess.handle_ov_key(rt, *k as u32, 0, "");
+        }
+        last
+    }
+
+    #[test]
+    fn test_quick_third_key_default_keeps_classic_type_through() {
+        let (root, mut rt) = make_quick3_runtime("q3_classic", "", None, BTreeMap::new());
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+
+        let st = type_keys(&mut sess, &mut rt, b"ab");
+        assert!(st.candidate_visible && st.candidates == vec!["明", "朋"]);
+        // Option off: a 3rd radical commits the highlighted 明 and starts a new reading.
+        let st = sess.handle_ov_key(&mut rt, b'c' as u32, 0, "");
+        assert_eq!(st.committed_text, "明");
+        // Option off: a lone-candidate code still auto-commits at the 2nd key.
+        sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+        let st = type_keys(&mut sess, &mut rt, b"ac");
+        assert_eq!(st.committed_text, "錯");
+
+        drop(sess);
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_quick_third_key_becomes_english_when_enabled() {
+        let (root, mut rt) = make_quick3_runtime(
+            "q3_overflow",
+            "",
+            Some("<key>ThirdKeyBecomesEnglish</key><string>true</string>"),
+            BTreeMap::new(),
+        );
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+
+        // `a` `b` shows 明/朋; typing `c` instead of picking turns it into literal `abc`.
+        let st = type_keys(&mut sess, &mut rt, b"ab");
+        assert!(st.candidate_visible && st.candidates == vec!["明", "朋"]);
+        let st = sess.handle_ov_key(&mut rt, b'c' as u32, 0, "");
+        assert!(st.committed_text.is_empty(), "must not commit 明, got {:?}", st.committed_text);
+        assert!(!st.candidate_visible);
+        assert_eq!(st.composing_text, "abc");
+        let st = type_keys(&mut sess, &mut rt, b"d1");
+        assert_eq!(st.composing_text, "abcd1");
+        // Space commits the word plus a space, and the next key is Chinese again.
+        let st = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert_eq!(st.committed_text, "abcd1 ");
+        assert!(!sess.is_composing());
+        let st = type_keys(&mut sess, &mut rt, b"ab");
+        assert!(st.candidate_visible && st.candidates == vec!["明", "朋"]);
+        let st = sess.handle_ov_key(&mut rt, b'1' as u32, 0, "");
+        assert_eq!(st.committed_text, "明");
+
+        // Backspace back to 2 letters restores the Chinese reading and its candidates.
+        type_keys(&mut sess, &mut rt, b"abc");
+        let st = sess.handle_ov_key(&mut rt, KEY_BACKSPACE, 0, "");
+        assert!(st.candidate_visible && st.candidates == vec!["明", "朋"]);
+        let st = sess.handle_ov_key(&mut rt, b'2' as u32, 0, "");
+        assert_eq!(st.committed_text, "朋");
+
+        // A lone-candidate code stays open so it can still overflow; Space picks it.
+        let st = type_keys(&mut sess, &mut rt, b"ac");
+        assert!(st.committed_text.is_empty());
+        assert!(st.candidate_visible && st.candidates == vec!["錯"]);
+        let st = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert_eq!(st.committed_text, "錯");
+        let st = type_keys(&mut sess, &mut rt, b"act");
+        assert_eq!(st.composing_text, "act");
+        let st = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
+        assert_eq!(st.committed_text, "act");
+
+        // A code with no candidates does not beep/clear; the 3rd letter still overflows.
+        let st = type_keys(&mut sess, &mut rt, b"dd");
+        assert!(!st.beep);
+        let st = sess.handle_ov_key(&mut rt, b'a' as u32, 0, "");
+        assert_eq!(st.composing_text, "dda");
+
+        // Esc discards; Shift+letter appends uppercase.
+        sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+        assert!(!sess.is_composing());
+        type_keys(&mut sess, &mut rt, b"ab");
+        let st = sess.handle_ov_key(&mut rt, b'c' as u32, MOD_SHIFT, "");
+        assert_eq!(st.composing_text, "abC");
+
+        // Punctuation commits the English text first, then is handled as usual.
+        let st = sess.handle_ov_key(&mut rt, b',' as u32, 0, "");
+        assert!(st.committed_text.starts_with("abC"), "got {:?}", st.committed_text);
+        assert!(!sess.is_composing());
+
+        drop(sess);
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_associated_phrases_learn_usage_order() {
+        let mut assoc = BTreeMap::new();
+        assoc.insert("明".to_string(), "天,白,星".to_string());
+        let (root, mut rt) = make_quick3_runtime(
+            "assoc_learn",
+            "<key>ActivatedAroundFilters</key><array><string>AssociatedPhrase</string></array>",
+            None,
+            assoc,
+        );
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+
+        let st = type_keys(&mut sess, &mut rt, b"ab1");
+        assert_eq!(st.committed_text, "明");
+        assert_eq!(st.candidates, vec!["天", "白", "星"]);
+        // Shift+3 picks the 3rd tail.
+        let st = sess.handle_ov_key(&mut rt, b'#' as u32, MOD_SHIFT, "");
+        assert_eq!(st.committed_text, "星");
+
+        // Next time 星 is offered first, the rest keep lexicon order.
+        let st = type_keys(&mut sess, &mut rt, b"ab1");
+        assert_eq!(st.candidates, vec!["星", "天", "白"]);
+        sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+
+        // Learned order survives a restart (persisted in the user DB).
+        drop(sess);
+        let data_dir = rt.data_dir().to_path_buf();
+        let user_dir = rt.user_dir().to_path_buf();
+        rt.flush_user_cache();
+        drop(rt);
+        let mut rt = EngineRuntime::initialize(data_dir, user_dir, "zh_HK".to_string()).unwrap();
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+        let st = type_keys(&mut sess, &mut rt, b"ab1");
+        assert_eq!(st.candidates, vec!["星", "天", "白"]);
 
         drop(sess);
         drop(rt);
