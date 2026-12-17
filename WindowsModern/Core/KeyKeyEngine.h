@@ -73,6 +73,7 @@ struct KeyKeyAppearanceSettings {
     bool showFloatingBar = true;
     bool floatingBarMiniMode = false;
     bool floatingBarAutoHide = false;
+    bool shiftSpaceTogglesFullWidth = true;
     int floatingBarPosX = -1;
     int floatingBarPosY = -1;
     bool transparentStatusBar = false;

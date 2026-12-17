@@ -2328,6 +2328,39 @@ int main(int argc, char* argv[]) {
                "Section 24g: Full-Width mode converts multi-character ASCII Shift+Enter commit hk -> ｈｋ");
         ss->setFullWidthMode(false);
 
+        // ShiftSpaceTogglesFullWidth=false: idle Shift+Space no longer toggles Full/Half Width.
+        {
+            const auto loaderPath = soulUser / "com.keykeywin.KeyKey.plist";
+            std::string original;
+            {
+                std::ifstream in(loaderPath, std::ios::binary);
+                original.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            }
+            std::string disabled = original;
+            const size_t dictEnd = disabled.rfind("</dict>");
+            Expect(dictEnd != std::string::npos, "Section 24g: Loader plist has </dict> for Shift+Space option");
+            disabled.insert(dictEnd, "  <key>ShiftSpaceTogglesFullWidth</key><string>false</string>\n");
+            {
+                std::ofstream out(loaderPath, std::ios::binary);
+                out << disabled;
+            }
+            sRt.checkAndReloadConfigIfNeeded(true);
+            std::memset(ks, 0, sizeof(ks));
+            ks[VK_SHIFT] = 0x80;
+            KeyKeyStepResult ssOff = ss->handleVirtualKey(VK_SPACE, 0, ks, false, false);
+            Expect(!ss->isFullWidthMode() && ssOff.statusToastBody.empty(),
+                   "Section 24g: ShiftSpaceTogglesFullWidth=false leaves Shift+Space as a plain key (no Full-Width toggle)");
+            {
+                std::ofstream out(loaderPath, std::ios::binary);
+                out << original;
+            }
+            sRt.checkAndReloadConfigIfNeeded(true);
+            ss->handleVirtualKey(VK_SPACE, 0, ks, false, false);
+            Expect(ss->isFullWidthMode(), "Section 24g: Default ShiftSpaceTogglesFullWidth=true still toggles Full-Width");
+            ss->setFullWidthMode(false);
+            std::memset(ks, 0, sizeof(ks));
+        }
+
         // HNG-3: Custom .cin without %keyname + %max_keystroke + %auto_compose + %keep_key_case
         Expect(sRt.setPrimaryInputMethod("Generic-NoKeynameCase-cin"),
                "Section 24g: Select custom .cin lacking %keyname");

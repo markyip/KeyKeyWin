@@ -481,8 +481,13 @@ void KeyKeyTextService::registerPreservedKeys() {
         return;
     }
 
-    TF_PRESERVEDKEY pkFullWidth = {VK_SPACE, TF_MOD_SHIFT};
-    keyMgr->PreserveKey(m_clientId, GUID_KeyKeyPreservedKey_FullWidth, &pkFullWidth, L"Full/Half Width", 15);
+    m_fullWidthPreservedKeyRegistered = false;
+    if (!m_runtime || m_runtime->appearanceSettings().shiftSpaceTogglesFullWidth) {
+        TF_PRESERVEDKEY pkFullWidth = {VK_SPACE, TF_MOD_SHIFT};
+        if (SUCCEEDED(keyMgr->PreserveKey(m_clientId, GUID_KeyKeyPreservedKey_FullWidth, &pkFullWidth, L"Full/Half Width", 15))) {
+            m_fullWidthPreservedKeyRegistered = true;
+        }
+    }
 
     m_cyclePreservedKeyRegistered = false;
     if (!m_runtime || m_runtime->appearanceSettings().toggleInputMethodWithCtrlBackslash) {
@@ -541,12 +546,25 @@ void KeyKeyTextService::syncDynamicPreservedKeys() {
     }
     const UINT desiredVk = resolveDesiredSimpToggleVk();
     const bool wantCycle = !m_runtime || m_runtime->appearanceSettings().toggleInputMethodWithCtrlBackslash;
-    if (desiredVk == m_simpToggleVk && wantCycle == m_cyclePreservedKeyRegistered) {
+    const bool wantFullWidth = !m_runtime || m_runtime->appearanceSettings().shiftSpaceTogglesFullWidth;
+    if (desiredVk == m_simpToggleVk && wantCycle == m_cyclePreservedKeyRegistered &&
+        wantFullWidth == m_fullWidthPreservedKeyRegistered) {
         return;
     }
     ITfKeystrokeMgr* keyMgr = nullptr;
     if (FAILED(m_threadMgr->QueryInterface(IID_ITfKeystrokeMgr, reinterpret_cast<void**>(&keyMgr))) || !keyMgr) {
         return;
+    }
+    if (wantFullWidth != m_fullWidthPreservedKeyRegistered) {
+        TF_PRESERVEDKEY pkFullWidth = {VK_SPACE, TF_MOD_SHIFT};
+        if (wantFullWidth) {
+            if (SUCCEEDED(keyMgr->PreserveKey(m_clientId, GUID_KeyKeyPreservedKey_FullWidth, &pkFullWidth, L"Full/Half Width", 15))) {
+                m_fullWidthPreservedKeyRegistered = true;
+            }
+        } else {
+            keyMgr->UnpreserveKey(GUID_KeyKeyPreservedKey_FullWidth, &pkFullWidth);
+            m_fullWidthPreservedKeyRegistered = false;
+        }
     }
     if (wantCycle != m_cyclePreservedKeyRegistered) {
         TF_PRESERVEDKEY pkCycle = {VK_OEM_5, TF_MOD_CONTROL};
@@ -586,8 +604,11 @@ void KeyKeyTextService::unregisterPreservedKeys() {
     if (FAILED(m_threadMgr->QueryInterface(IID_ITfKeystrokeMgr, reinterpret_cast<void**>(&keyMgr))) || !keyMgr) {
         return;
     }
-    TF_PRESERVEDKEY pkFullWidth = {VK_SPACE, TF_MOD_SHIFT};
-    keyMgr->UnpreserveKey(GUID_KeyKeyPreservedKey_FullWidth, &pkFullWidth);
+    if (m_fullWidthPreservedKeyRegistered) {
+        TF_PRESERVEDKEY pkFullWidth = {VK_SPACE, TF_MOD_SHIFT};
+        keyMgr->UnpreserveKey(GUID_KeyKeyPreservedKey_FullWidth, &pkFullWidth);
+        m_fullWidthPreservedKeyRegistered = false;
+    }
     if (m_cyclePreservedKeyRegistered) {
         TF_PRESERVEDKEY pkCycle = {VK_OEM_5, TF_MOD_CONTROL};
         keyMgr->UnpreserveKey(GUID_KeyKeyPreservedKey_CycleIM, &pkCycle);
@@ -1932,6 +1953,11 @@ STDMETHODIMP KeyKeyTextService::OnPreservedKey(ITfContext* pic, REFGUID rguid, B
     // releasing Shift afterward never fires a spurious Chinese/English mode toggle.
     m_session->cancelPendingShiftTap();
     if (IsEqualGUID(rguid, GUID_KeyKeyPreservedKey_FullWidth)) {
+        if (m_runtime && !m_runtime->appearanceSettings().shiftSpaceTogglesFullWidth) {
+            syncDynamicPreservedKeys();
+            *pfEaten = FALSE;
+            return S_OK;
+        }
         if (m_session->isComposing() || m_session->isCandidateVisible()) {
             *pfEaten = TRUE;
             return S_OK;

@@ -274,6 +274,7 @@ private:
     TfGuidAtom m_targetAttrAtom = TF_INVALID_GUIDATOM;
     UINT m_simpToggleVk = 'S';
     bool m_cyclePreservedKeyRegistered = false;
+    bool m_fullWidthPreservedKeyRegistered = false;
     bool m_symbolPreservedKeyRegistered = false;
     bool m_symbolTablePreservedKeyRegistered = false;
     bool m_symbolWindowWanted = false;

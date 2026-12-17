@@ -1511,6 +1511,10 @@ void KeyKeyEngineRuntime::refreshAppearanceLocked() {
         if (r.readBool(barAutoHide)) {
             app.floatingBarAutoHide = barAutoHide;
         }
+        bool shiftSpaceWidth = true;
+        if (r.readBool(shiftSpaceWidth)) {
+            app.shiftSpaceTogglesFullWidth = shiftSpaceWidth;
+        }
         app.candidateFontSize = static_cast<int>(fontSize);
         if (!app.uiLanguage.empty()) {
             m_locale = app.uiLanguage;
@@ -2084,7 +2088,8 @@ KeyKeyStepResult KeyKeyEngineSession::handleVirtualKey(UINT vk,
     }
 
     // Shift+Space: Full-width / Half-width toggle (ignored mid-composition to avoid breaking input flow).
-    if (vk == VK_SPACE && shiftDown && !ctrlDown && !altDown && !winDown) {
+    if (vk == VK_SPACE && shiftDown && !ctrlDown && !altDown && !winDown &&
+        m_runtime->m_appearance.shiftSpaceTogglesFullWidth) {
         if (composingOrCand) {
             res = snapshotState();
             res.handled = true;

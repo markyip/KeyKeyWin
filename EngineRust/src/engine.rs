@@ -24,6 +24,13 @@ pub const LOADER_NAME: &str = "KeyKey";
 pub const DEFAULT_PRIMARY_INPUT_METHOD: &str = "SmartCantonese";
 pub const SIMPLIFIED_FILTER_ID: &str = "ChineseCharacterConvertor-TC2SC";
 pub const ASSOC_FILTER_ID: &str = "AssociatedPhrase";
+
+/// Common 1-2 letter English words offered as candidates by `AddEnglishWordCandidates`.
+const DEFAULT_ENGLISH_WORD_CANDIDATES: &[&str] = &[
+    "a", "I", "ah", "am", "an", "as", "at", "be", "by", "do", "eg", "go", "ha", "he", "hi", "ho",
+    "ie", "if", "in", "is", "it", "me", "my", "no", "of", "oh", "ok", "on", "or", "ps", "so", "to",
+    "up", "us", "we",
+];
 pub const BOPOMOFO_CORRECTION_FILTER_ID: &str = "BopomofoCorrection";
 
 // Key codes matching OVKeyCode for 100% API compatibility.
@@ -72,6 +79,8 @@ pub struct AppearanceSettings {
     pub floating_bar_mini_mode: bool,
     /// Opt-in (`FloatingBarAutoHide`): fade the floating bar out after a few idle seconds.
     pub floating_bar_auto_hide: bool,
+    /// `ShiftSpaceTogglesFullWidth` (default true): Shift+Space toggles full/half width.
+    pub shift_space_toggles_full_width: bool,
     pub floating_bar_pos_x: i32,
     pub floating_bar_pos_y: i32,
     pub transparent_status_bar: bool,
@@ -102,6 +111,7 @@ impl Default for AppearanceSettings {
             show_floating_bar: true,
             floating_bar_mini_mode: false,
             floating_bar_auto_hide: false,
+            shift_space_toggles_full_width: true,
             floating_bar_pos_x: -1,
             floating_bar_pos_y: -1,
             transparent_status_bar: false,
@@ -253,6 +263,9 @@ struct GenericImConfig {
     /// another letter instead of picking a candidate turns the whole buffer into literal English
     /// text (e.g. `a` `b` `c` -> `abc` rather than `明` + new `c` composition).
     english_overflow: bool,
+    /// Opt-in (`AddEnglishWordCandidates`): short English words offered as an extra candidate when
+    /// the typed code spells them (e.g. `of` -> 伙, 你, ..., `of`).
+    english_words: Vec<String>,
 }
 
 impl GenericImConfig {
@@ -273,6 +286,7 @@ impl GenericImConfig {
                 use_override_table: String::new(),
                 use_encoding: String::new(),
                 english_overflow: false,
+            english_words: Vec::new(),
             }
         } else if lower == "generic-stroke5-cin" {
             // Hong Kong 5-Stroke (五筆畫): dual hspnz + wsadz keymaps, live prefix compose + frequency.
@@ -289,6 +303,7 @@ impl GenericImConfig {
                 use_override_table: String::new(),
                 use_encoding: String::new(),
                 english_overflow: false,
+            english_words: Vec::new(),
             }
         } else if lower.contains("cj") && lower.ends_with("cin") {
             Self {
@@ -304,6 +319,7 @@ impl GenericImConfig {
                 use_override_table: String::new(),
                 use_encoding: String::new(),
                 english_overflow: false,
+            english_words: Vec::new(),
             }
         } else if lower.contains("simplex") && lower.ends_with("cin") {
             Self {
@@ -319,6 +335,7 @@ impl GenericImConfig {
                 use_override_table: String::new(),
                 use_encoding: String::new(),
                 english_overflow: false,
+            english_words: Vec::new(),
             }
         } else {
             // Custom Generic .cin tables (HK.cin, etc.): live auto-compose + dynamic usage-frequency by default.
@@ -335,6 +352,7 @@ impl GenericImConfig {
                 use_override_table: String::new(),
                 use_encoding: String::new(),
                 english_overflow: false,
+            english_words: Vec::new(),
             }
         }
     }
@@ -989,6 +1007,12 @@ impl EngineRuntime {
                 cfg.use_encoding = enc.trim().to_string();
             }
             cfg.english_overflow = root.get_bool("ThirdKeyBecomesEnglish", cfg.english_overflow);
+            if root.get_bool("AddEnglishWordCandidates", false) {
+                cfg.english_words = DEFAULT_ENGLISH_WORD_CANDIDATES
+                    .iter()
+                    .map(|w| w.to_string())
+                    .collect();
+            }
         }
         cfg
     }
@@ -1158,6 +1182,22 @@ impl EngineRuntime {
             && !module_id.to_ascii_lowercase().contains("ehq")
         {
             cands.retain(|c| win_ffi::is_cp950_encodable(c));
+        }
+        // `AddEnglishWordCandidates`: offer the English word the code spells, in the last slot of the
+        // first page so familiar Chinese positions 1..N-1 never move (frequency learning may promote it).
+        if !has_wc && !cfg.english_words.is_empty() {
+            let lower = eff_pat.to_ascii_lowercase();
+            if let Some(word) = cfg
+                .english_words
+                .iter()
+                .find(|w| w.to_ascii_lowercase() == lower)
+            {
+                if !cands.iter().any(|c| c == word) {
+                    let per_page = EngineSession::generic_selection_keys(cin, cfg).len().max(1);
+                    let pos = cands.len().min(per_page - 1);
+                    cands.insert(pos, word.clone());
+                }
+            }
         }
         // Promote MRU / dynamic-frequency candidates BEFORE truncating to `limit` so auto-commit
         // queries with small limits (e.g. punctuation auto-commit `limit = 4`) honor promoted #1
@@ -1386,6 +1426,7 @@ impl EngineRuntime {
             root.get_bool("ShouldUseMiniMode", false)
         };
         app.floating_bar_auto_hide = root.get_bool("FloatingBarAutoHide", false);
+        app.shift_space_toggles_full_width = root.get_bool("ShiftSpaceTogglesFullWidth", true);
         app.floating_bar_pos_x = root.get_i32("FloatingBarPosX", -1);
         app.floating_bar_pos_y = root.get_i32("FloatingBarPosY", -1);
         app.transparent_status_bar = root.get_bool("ShouldUseTransparentStatusBar", false);
@@ -1883,6 +1924,10 @@ pub struct EngineSession {
     english_overflow: String,
     /// Head character whose AssociatedPhrase tails are currently shown (for usage learning).
     assoc_head: String,
+    /// The last commit (this key) was plain English letters/digits.
+    english_just_committed: bool,
+    /// The previous key's last commit was plain English letters/digits.
+    prev_english_commit: bool,
     eval_mode: bool,
     eval_expr: String,
     one_key_mode: bool,
@@ -1915,6 +1960,8 @@ impl EngineSession {
             generic_keys: Vec::new(),
             english_overflow: String::new(),
             assoc_head: String::new(),
+            english_just_committed: false,
+            prev_english_commit: false,
             eval_mode: false,
             eval_expr: String::new(),
             one_key_mode: false,
@@ -2069,6 +2116,7 @@ impl EngineSession {
         }
         let filtered = rt.convert_output_filters(raw_text);
         self.committed.push_str(&filtered);
+        self.english_just_committed = raw_text.chars().all(|c| c.is_ascii_alphanumeric());
         if !filtered.is_empty() {
             self.last_committed = filtered.clone();
         }
@@ -2379,6 +2427,7 @@ impl EngineSession {
         self.tooltip.clear();
         self.committed.clear();
         self.state_changed = false;
+        self.prev_english_commit = std::mem::take(&mut self.english_just_committed);
 
         if (ov_modifiers & MOD_DIRECT_TEXT) != 0 && !direct_text.is_empty() {
             return self.commit_direct_text(rt, direct_text);
@@ -3556,6 +3605,7 @@ impl EngineSession {
                             let global = self.cand_page * self.per_page() + self.cand_highlight;
                             let _ = self.apply_candidate_index(rt, global);
                             self.close_candidates();
+                            let punct = self.english_aware_punct(&active_cfg, punct, raw_ch);
                             self.finalize_commit(rt, &punct);
                             if self.committed.len() > start_len {
                                 self.last_committed = self.committed[start_len..].to_string();
@@ -5416,6 +5466,20 @@ impl EngineSession {
         mapped.map(|s| s.to_string())
     }
 
+    /// With the English options on, punctuation typed right after English text (a picked English
+    /// candidate, Shift+letter, or an English word) stays half-width instead of the Chinese mapping.
+    fn english_aware_punct(&self, cfg: &GenericImConfig, chinese: String, ch: char) -> String {
+        let english_opts = cfg.english_overflow || !cfg.english_words.is_empty();
+        if english_opts
+            && (self.english_just_committed || self.prev_english_commit)
+            && ch.is_ascii_punctuation()
+        {
+            ch.to_string()
+        } else {
+            chinese
+        }
+    }
+
     fn generic_punctuation_for_key(
         rt: &EngineRuntime,
         cfg: &GenericImConfig,
@@ -5654,6 +5718,7 @@ impl EngineSession {
         // Chinese-mode / override-table punctuation fallback (auto-committing buffered radicals first when valid).
         if let Some(punct) = Self::generic_punctuation_for_key(rt, &cfg, ch) {
             if self.generic_keys.is_empty() {
+                let punct = self.english_aware_punct(&cfg, punct, ch);
                 self.finalize_commit(rt, &punct);
                 return true;
             }
@@ -5665,6 +5730,7 @@ impl EngineSession {
                 self.close_candidates();
                 self.finalize_commit(rt, first_cand);
                 self.close_candidates();
+                let punct = self.english_aware_punct(&cfg, punct, ch);
                 self.finalize_commit(rt, &punct);
                 if self.committed.len() > start_len {
                     self.last_committed = self.committed[start_len..].to_string();
@@ -7591,6 +7657,7 @@ aA 大小混合
         assert!(rt.appearance_settings().show_floating_bar);
         assert!(!rt.appearance_settings().floating_bar_mini_mode);
         assert!(!rt.appearance_settings().floating_bar_auto_hide);
+        assert!(rt.appearance_settings().shift_space_toggles_full_width);
         assert_eq!(rt.appearance_settings().floating_bar_pos_x, -1);
         assert_eq!(rt.appearance_settings().floating_bar_pos_y, -1);
 
@@ -8639,7 +8706,7 @@ go 哥
         fs::create_dir_all(&user_dir).unwrap();
         let quick3 = CinTable::parse_str(
             "Generic-simplex-cin",
-            "%gen_inp\n%ename Quick 3\n%cname 速成三代\n%selkey 123456789\n%keyname begin\na 日\nb 月\nc 金\nd 木\n%keyname end\n%chardef begin\na 日\nab 明\nab 朋\nac 錯\n%chardef end\n",
+            "%gen_inp\n%ename Quick 3\n%cname 速成三代\n%selkey 123456789\n%keyname begin\na 日\nb 月\nc 金\nd 木\ni 戈\ns 尸\no 人\nf 火\nk 大\n%keyname end\n%chardef begin\na 日\nab 明\nab 朋\nac 錯\ni 戈\nof 伙\nof 你\nok 一\nok 二\nok 三\nok 四\nok 五\nok 六\nok 七\nok 八\nok 九\nok 十\n%chardef end\n",
         )
         .unwrap();
         let klm_bytes = crate::klm::build_klm_bytes(&crate::klm::KlmBuildInput {
@@ -8830,4 +8897,98 @@ go 哥
         let _ = fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn test_quick_english_word_candidates() {
+        // Option off: `of` shows only Chinese.
+        let (root, mut rt) = make_quick3_runtime(
+            "q3_engwords_off",
+            "",
+            Some("<key>ThirdKeyBecomesEnglish</key><string>true</string>"),
+            BTreeMap::new(),
+        );
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+        let st = type_keys(&mut sess, &mut rt, b"of");
+        assert_eq!(st.candidates, vec!["伙", "你"]);
+        drop(sess);
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+
+        let (root, mut rt) = make_quick3_runtime(
+            "q3_engwords_on",
+            "",
+            Some("<key>ThirdKeyBecomesEnglish</key><string>true</string><key>AddEnglishWordCandidates</key><string>true</string>"),
+            BTreeMap::new(),
+        );
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+
+        // `of` offers the English word after the Chinese candidates; picking it commits `of`,
+        // and punctuation right after it is half-width.
+        let st = type_keys(&mut sess, &mut rt, b"of");
+        assert_eq!(st.candidates, vec!["伙", "你", "of"]);
+        let st = sess.handle_ov_key(&mut rt, b'3' as u32, 0, "");
+        assert_eq!(st.committed_text, "of");
+        let st = sess.handle_ov_key(&mut rt, b'?' as u32, MOD_SHIFT, "");
+        assert_eq!(st.committed_text, "?");
+
+        // Chinese picks keep Chinese punctuation.
+        type_keys(&mut sess, &mut rt, b"of");
+        let st = sess.handle_ov_key(&mut rt, b'1' as u32, 0, "");
+        assert_eq!(st.committed_text, "伙");
+        let st = sess.handle_ov_key(&mut rt, b',' as u32, 0, "");
+        assert_ne!(st.committed_text, ",");
+
+        // `is` has no Chinese candidates: the word alone is offered; Space picks it.
+        let st = type_keys(&mut sess, &mut rt, b"is");
+        assert_eq!(st.candidates, vec!["is"]);
+        let st = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert_eq!(st.committed_text, "is");
+        // `is` + punctuation commits the word and half-width punctuation.
+        type_keys(&mut sess, &mut rt, b"is");
+        let st = sess.handle_ov_key(&mut rt, b',' as u32, 0, "");
+        assert_eq!(st.committed_text, "is,");
+
+        // With a full first page, the word takes the last slot of page 1 (Chinese 1..8 unmoved).
+        let st = type_keys(&mut sess, &mut rt, b"ok");
+        assert_eq!(&st.candidates[..9], &["一", "二", "三", "四", "五", "六", "七", "八", "ok"]);
+        assert_eq!(st.candidates.len(), 9, "first page only");
+        sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+
+        // Single key `i` + Space offers `I`.
+        sess.handle_ov_key(&mut rt, b'i' as u32, 0, "");
+        let st = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert!(st.candidates.iter().any(|c| c == "I"), "got {:?}", st.candidates);
+        sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+
+        // The 3rd-letter English switch still works.
+        let st = type_keys(&mut sess, &mut rt, b"ofx");
+        assert_eq!(st.composing_text, "ofx");
+
+        drop(sess);
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_quick_english_word_candidate_moves_up_with_use() {
+        let (root, mut rt) = make_quick3_runtime(
+            "q3_engwords_freq",
+            "",
+            Some("<key>AddEnglishWordCandidates</key><string>true</string><key>UseDynamicFrequency</key><string>true</string>"),
+            BTreeMap::new(),
+        );
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+        let st = type_keys(&mut sess, &mut rt, b"of");
+        assert_eq!(st.candidates, vec!["伙", "你", "of"]);
+        // Picking `of` makes it the first candidate next time (frequency learning).
+        let st = sess.handle_ov_key(&mut rt, b'3' as u32, 0, "");
+        assert_eq!(st.committed_text, "of");
+        let st = type_keys(&mut sess, &mut rt, b"of");
+        assert_eq!(st.candidates, vec!["of", "伙", "你"]);
+        drop(sess);
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
 }

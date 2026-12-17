@@ -103,6 +103,7 @@ fn encode_appearance(a: &AppearanceSettings) -> Vec<u8> {
     push_i32(&mut b, a.last_symbol_table_page);
     // Appended last so older readers that stop early stay compatible.
     push_u8(&mut b, a.floating_bar_auto_hide as u8);
+    push_u8(&mut b, a.shift_space_toggles_full_width as u8);
     b
 }
 

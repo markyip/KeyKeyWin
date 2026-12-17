@@ -64,6 +64,7 @@ namespace KeyKeyPreferences
         private CheckBox _chkShiftToggle;
         private CheckBox _chkCapsLockAlpha;
         private CheckBox _chkCtrlBackslash;
+        private CheckBox _chkShiftSpaceWidth;
         private CheckBox _chkSimplified;
         private ComboBox _cmbOneKeyTrigger;
         private ComboBox _cmbSimpToggleKey;
@@ -115,6 +116,7 @@ namespace KeyKeyPreferences
         private CheckBox _chkSimplexSpaceFirst;
         private CheckBox _chkSimplexAutoCompose;
         private CheckBox _chkSimplexEnglishOverflow;
+        private CheckBox _chkSimplexEnglishWords;
         private CheckBox _chkSimplexClearOnError;
         private CheckBox _chkSimplexAllowNonBig5;
         private bool _loadingCjSimplex;
@@ -1628,7 +1630,7 @@ namespace KeyKeyPreferences
                 Dock = DockStyle.Fill,
                 AutoSize = true,
                 ColumnCount = 2,
-                RowCount = 3,
+                RowCount = 4,
                 Margin = SPad(0, 2, 0, 0)
             };
             toggleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
@@ -1666,6 +1668,8 @@ namespace KeyKeyPreferences
             toggleGrid.Controls.Add(_chkShowNotify, 1, 1);
             toggleGrid.Controls.Add(_chkAssociatedPhrase, 0, 2);
             toggleGrid.Controls.Add(_chkSimplified, 1, 2);
+            _chkShiftSpaceWidth = new CheckBox { Text = T("使用 Shift + 空白鍵切換全／半形", "使用 Shift + 空格键切换全／半角", "Shift + Space toggles Full/Half Width"), AutoSize = true, Margin = SPad(2, 2, 8, 2) };
+            toggleGrid.Controls.Add(_chkShiftSpaceWidth, 0, 3);
             AddRow(basicGrid, null, toggleGrid);
 
             grpBasic.Controls.Add(basicGrid);
@@ -2201,6 +2205,14 @@ namespace KeyKeyPreferences
                 MirrorSimplexBoolOption("ThirdKeyBecomesEnglish", _chkSimplexEnglishOverflow.Checked);
             };
             AddRow(simGrid, null, _chkSimplexEnglishOverflow);
+
+            _chkSimplexEnglishWords = new CheckBox { Text = T("候選字加入英文短字（如 is、of、ok）", "候选字加入英文短字（如 is、of、ok）", "Add short English words to candidates (e.g. is, of, ok)."), AutoSize = true };
+            _chkSimplexEnglishWords.CheckedChanged += (s, e) =>
+            {
+                if (_loadingCjSimplex) return;
+                MirrorSimplexBoolOption("AddEnglishWordCandidates", _chkSimplexEnglishWords.Checked);
+            };
+            AddRow(simGrid, null, _chkSimplexEnglishWords);
 
             AddRow(simGrid, null, new Label
             {
@@ -4994,6 +5006,7 @@ namespace KeyKeyPreferences
                     _chkSimplexAutoCompose.Checked = simAuto;
                     _chkSimplexClearOnError.Checked = simClear;
                     _chkSimplexEnglishOverflow.Checked = _simplexDoc.GetBool("ThirdKeyBecomesEnglish", false);
+                    _chkSimplexEnglishWords.Checked = _simplexDoc.GetBool("AddEnglishWordCandidates", false);
                     string simEnc = _simplexDoc.GetString("UseCharactersSupportedByEncoding", string.Empty);
                     _chkSimplexAllowNonBig5.Checked = !string.Equals(simEnc, "BIG-5", StringComparison.OrdinalIgnoreCase);
                 }
@@ -5019,6 +5032,7 @@ namespace KeyKeyPreferences
                 _chkShiftToggle.Checked = false;
             }
             _chkCtrlBackslash.Checked = _generalDoc.GetBool("ToggleInputMethodWithControlBackslash", true);
+            _chkShiftSpaceWidth.Checked = _generalDoc.GetBool("ShiftSpaceTogglesFullWidth", true);
 
             var outFilters = _generalDoc.GetArray("ActivatedOutputFilters");
             _chkSimplified.Checked = outFilters.Contains("ChineseCharacterConvertor-TC2SC");
@@ -5181,6 +5195,7 @@ namespace KeyKeyPreferences
             _generalDoc.SetBool("IgnoreShiftAsAlphanumericModeToggleKey", !_chkShiftToggle.Checked);
             _generalDoc.SetBool("EnablesCapsLockAsAlphanumericModeToggle", _chkCapsLockAlpha.Checked);
             _generalDoc.SetBool("ToggleInputMethodWithControlBackslash", _chkCtrlBackslash.Checked);
+            _generalDoc.SetBool("ShiftSpaceTogglesFullWidth", _chkShiftSpaceWidth.Checked);
             _generalDoc.SetString("OneKeyTriggerKey", SelectedComboKey(_cmbOneKeyTrigger, ""));
             _generalDoc.SetString("ChineseConverterToggleKey", SelectedComboKey(_cmbSimpToggleKey, ""));
             _generalDoc.SetString("RepeatLastCommitTextKey", SelectedComboKey(_cmbRepeatCommitKey, "g"));
