@@ -5447,6 +5447,34 @@ impl EngineSession {
             return false;
         };
 
+        // `ThirdKeyBecomesEnglish`: a buffered code with no Chinese candidates (e.g. `bc`) can only be
+        // English, so Space / Enter / punctuation commit it as English instead of beeping and dropping it.
+        if cfg.english_overflow && !self.generic_keys.is_empty() && !ctrl && !alt {
+            let is_commit_key = key_code == KEY_SPACE
+                || key_code == KEY_RETURN
+                || ((33..=126).contains(&key_code)
+                    && !(key_code as u8 as char).is_ascii_alphanumeric()
+                    && !cin.is_valid_key(
+                        key_code as u8 as char,
+                        cfg.match_one_char,
+                        cfg.match_zero_or_more_char,
+                    ));
+            if is_commit_key {
+                let pat: String = self.generic_keys.iter().collect();
+                let (cands, _) = rt.lookup_generic_candidates(module_id, &cin, &cfg, &pat, 1);
+                if cands.is_empty() {
+                    self.english_overflow = std::mem::take(&mut self.generic_keys).into_iter().collect();
+                    self.close_candidates();
+                    if let Some(handled) =
+                        self.handle_english_overflow_key(rt, key_code, ov_modifiers)
+                    {
+                        return handled;
+                    }
+                    return true;
+                }
+            }
+        }
+
         match key_code {
             KEY_BACKSPACE => {
                 if !self.generic_keys.is_empty() {
@@ -8725,6 +8753,18 @@ go 哥
         assert!(!st.beep);
         let st = sess.handle_ov_key(&mut rt, b'a' as u32, 0, "");
         assert_eq!(st.composing_text, "dda");
+        sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+        // A code with no candidates followed by punctuation / Space is English, not dropped.
+        type_keys(&mut sess, &mut rt, b"dd");
+        let st = sess.handle_ov_key(&mut rt, b':' as u32, MOD_SHIFT, "");
+        assert_eq!(st.committed_text, "dd:");
+        type_keys(&mut sess, &mut rt, b"dd");
+        let st = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert_eq!(st.committed_text, "dd ");
+        // A valid 2-letter code + punctuation still commits Chinese (fast Quick typing is unchanged).
+        type_keys(&mut sess, &mut rt, b"ab");
+        let st = sess.handle_ov_key(&mut rt, b'?' as u32, MOD_SHIFT, "");
+        assert!(st.committed_text.starts_with('明'), "got {:?}", st.committed_text);
 
         // Esc discards; Shift+letter appends uppercase.
         sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
@@ -8789,4 +8829,5 @@ go 哥
         drop(rt);
         let _ = fs::remove_dir_all(&root);
     }
+
 }
