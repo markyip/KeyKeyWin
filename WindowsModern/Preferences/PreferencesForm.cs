@@ -65,6 +65,7 @@ namespace KeyKeyPreferences
         private CheckBox _chkCapsLockAlpha;
         private CheckBox _chkCtrlBackslash;
         private CheckBox _chkShiftSpaceWidth;
+        private CheckBox _chkAssocNumberKeys;
         private CheckBox _chkSimplified;
         private ComboBox _cmbOneKeyTrigger;
         private ComboBox _cmbSimpToggleKey;
@@ -1670,6 +1671,8 @@ namespace KeyKeyPreferences
             toggleGrid.Controls.Add(_chkSimplified, 1, 2);
             _chkShiftSpaceWidth = new CheckBox { Text = T("使用 Shift + 空白鍵切換全／半形", "使用 Shift + 空格键切换全／半角", "Shift + Space toggles Full/Half Width"), AutoSize = true, Margin = SPad(2, 2, 8, 2) };
             toggleGrid.Controls.Add(_chkShiftSpaceWidth, 0, 3);
+            _chkAssocNumberKeys = new CheckBox { Text = T("聯想詞用數字鍵選取（不需 Shift）", "联想词用数字键选取（不需 Shift）", "Pick associated phrases with 1-9 (no Shift)"), AutoSize = true, Margin = SPad(2, 2, 2, 2) };
+            toggleGrid.Controls.Add(_chkAssocNumberKeys, 1, 3);
             AddRow(basicGrid, null, toggleGrid);
 
             grpBasic.Controls.Add(basicGrid);
@@ -5033,6 +5036,7 @@ namespace KeyKeyPreferences
             }
             _chkCtrlBackslash.Checked = _generalDoc.GetBool("ToggleInputMethodWithControlBackslash", true);
             _chkShiftSpaceWidth.Checked = _generalDoc.GetBool("ShiftSpaceTogglesFullWidth", true);
+            _chkAssocNumberKeys.Checked = _generalDoc.GetBool("AssociatedPhraseUsesNumberKeys", false);
 
             var outFilters = _generalDoc.GetArray("ActivatedOutputFilters");
             _chkSimplified.Checked = outFilters.Contains("ChineseCharacterConvertor-TC2SC");
@@ -5196,6 +5200,7 @@ namespace KeyKeyPreferences
             _generalDoc.SetBool("EnablesCapsLockAsAlphanumericModeToggle", _chkCapsLockAlpha.Checked);
             _generalDoc.SetBool("ToggleInputMethodWithControlBackslash", _chkCtrlBackslash.Checked);
             _generalDoc.SetBool("ShiftSpaceTogglesFullWidth", _chkShiftSpaceWidth.Checked);
+            _generalDoc.SetBool("AssociatedPhraseUsesNumberKeys", _chkAssocNumberKeys.Checked);
             _generalDoc.SetString("OneKeyTriggerKey", SelectedComboKey(_cmbOneKeyTrigger, ""));
             _generalDoc.SetString("ChineseConverterToggleKey", SelectedComboKey(_cmbSimpToggleKey, ""));
             _generalDoc.SetString("RepeatLastCommitTextKey", SelectedComboKey(_cmbRepeatCommitKey, "g"));

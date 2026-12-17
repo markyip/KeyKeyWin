@@ -81,6 +81,8 @@ pub struct AppearanceSettings {
     pub floating_bar_auto_hide: bool,
     /// `ShiftSpaceTogglesFullWidth` (default true): Shift+Space toggles full/half width.
     pub shift_space_toggles_full_width: bool,
+    /// `AssociatedPhraseUsesNumberKeys` (default false): plain 1-9 (not only Shift+1-9) pick 聯想詞.
+    pub assoc_plain_number_keys: bool,
     pub floating_bar_pos_x: i32,
     pub floating_bar_pos_y: i32,
     pub transparent_status_bar: bool,
@@ -112,6 +114,7 @@ impl Default for AppearanceSettings {
             floating_bar_mini_mode: false,
             floating_bar_auto_hide: false,
             shift_space_toggles_full_width: true,
+            assoc_plain_number_keys: false,
             floating_bar_pos_x: -1,
             floating_bar_pos_y: -1,
             transparent_status_bar: false,
@@ -1427,6 +1430,7 @@ impl EngineRuntime {
         };
         app.floating_bar_auto_hide = root.get_bool("FloatingBarAutoHide", false);
         app.shift_space_toggles_full_width = root.get_bool("ShiftSpaceTogglesFullWidth", true);
+        app.assoc_plain_number_keys = root.get_bool("AssociatedPhraseUsesNumberKeys", false);
         app.floating_bar_pos_x = root.get_i32("FloatingBarPosX", -1);
         app.floating_bar_pos_y = root.get_i32("FloatingBarPosY", -1);
         app.transparent_status_bar = root.get_bool("ShouldUseTransparentStatusBar", false);
@@ -2144,7 +2148,11 @@ impl EngineSession {
                         self.assoc_head = head;
                         self.candidates = CandidateState::Associated(tails);
                         // Honest Shift+1..9 badges (`!@#$%^&*(` rendered as `⇧1..⇧9` in CandidateWindow).
-                        self.cand_sel_keys = "!@#$%^&*(".chars().collect();
+                        self.cand_sel_keys = if rt.appearance.assoc_plain_number_keys {
+                            "123456789".chars().collect()
+                        } else {
+                            "!@#$%^&*(".chars().collect()
+                        };
                         self.cand_page = 0;
                         self.cand_highlight = 0;
                     }
@@ -3249,7 +3257,7 @@ impl EngineSession {
                 }
                 _ => {}
             }
-            if shift && !ctrl && !alt {
+            if (shift || rt.appearance.assoc_plain_number_keys) && !ctrl && !alt {
                 let digit_idx = match key_code as u8 as char {
                     '!' | '1' => Some(0),
                     '@' | '2' => Some(1),
@@ -8987,6 +8995,49 @@ go 哥
         assert_eq!(st.committed_text, "of");
         let st = type_keys(&mut sess, &mut rt, b"of");
         assert_eq!(st.candidates, vec!["of", "伙", "你"]);
+        drop(sess);
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_associated_phrases_plain_number_keys_option() {
+        let mut assoc = BTreeMap::new();
+        assoc.insert("明".to_string(), "天,白,星".to_string());
+        // Default: plain `3` dismisses the popup instead of picking a phrase.
+        let (root, mut rt) = make_quick3_runtime(
+            "assoc_digits_off",
+            "<key>ActivatedAroundFilters</key><array><string>AssociatedPhrase</string></array>",
+            None,
+            assoc.clone(),
+        );
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+        let st = type_keys(&mut sess, &mut rt, b"ab1");
+        assert_eq!(st.candidates, vec!["天", "白", "星"]);
+        let st = sess.handle_ov_key(&mut rt, b'3' as u32, 0, "");
+        assert_ne!(st.committed_text, "星");
+        assert!(!sess.is_candidate_visible());
+        drop(sess);
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+
+        // Option on: plain `3` picks the 3rd phrase; Shift+3 still works too.
+        let (root, mut rt) = make_quick3_runtime(
+            "assoc_digits_on",
+            "<key>ActivatedAroundFilters</key><array><string>AssociatedPhrase</string></array><key>AssociatedPhraseUsesNumberKeys</key><string>true</string>",
+            None,
+            assoc,
+        );
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+        type_keys(&mut sess, &mut rt, b"ab1");
+        let st = sess.handle_ov_key(&mut rt, b'3' as u32, 0, "");
+        assert_eq!(st.committed_text, "星");
+        type_keys(&mut sess, &mut rt, b"ab1");
+        // 星 was just used, so usage ranking now shows 星, 天, 白; Shift+2 picks 天.
+        let st = sess.handle_ov_key(&mut rt, b'@' as u32, MOD_SHIFT, "");
+        assert_eq!(st.committed_text, "天");
         drop(sess);
         drop(rt);
         let _ = fs::remove_dir_all(&root);
